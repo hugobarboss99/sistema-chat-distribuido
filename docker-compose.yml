@@ -1,0 +1,77 @@
+services:
+  # ---------- Bancos de dados / infraestrutura ----------
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: chat
+      POSTGRES_PASSWORD: chat
+      POSTGRES_DB: chatdb
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U chat"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  mongo:
+    image: mongo:7
+    volumes:
+      - mongodata:/data/db
+
+  redis:
+    image: redis:7-alpine
+
+  # ---------- Serviço de Autenticação/Usuário ----------
+  auth:
+    build: ./services/auth
+    environment:
+      DATABASE_URL: postgresql+asyncpg://chat:chat@postgres:5432/chatdb
+      JWT_SECRET: super-secret-change-me
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # ---------- Serviço de Mensagens/Chat (2 instâncias) ----------
+  chat1:
+    build: ./services/chat
+    environment:
+      MONGO_URL: mongodb://mongo:27017
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: super-secret-change-me
+      INSTANCE_ID: chat1
+    depends_on:
+      - mongo
+      - redis
+
+  chat2:
+    build: ./services/chat
+    environment:
+      MONGO_URL: mongodb://mongo:27017
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: super-secret-change-me
+      INSTANCE_ID: chat2
+    depends_on:
+      - mongo
+      - redis
+
+  # ---------- Front-end (build estático servido por Nginx) ----------
+  frontend:
+    build: ./frontend
+
+  # ---------- API Gateway / Load Balancer ----------
+  gateway:
+    image: nginx:alpine
+    volumes:
+      - ./nginx/gateway.conf:/etc/nginx/nginx.conf:ro
+    ports:
+      - "8080:80"
+    depends_on:
+      - auth
+      - chat1
+      - chat2
+      - frontend
+
+volumes:
+  pgdata:
+  mongodata:
